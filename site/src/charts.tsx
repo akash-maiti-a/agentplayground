@@ -7,7 +7,6 @@ const MAIN = ["rule", "adaptive", "q_v1", "q_v2"];
 const tick = { fill: "var(--muted)", fontSize: 12 };
 const axisLine = { stroke: "var(--axis)" };
 
-/** Single-hue sequential fill: accent mixed into the panel by magnitude. */
 export function seqFill(v: number) {
   const pctMix = Math.round(4 + Math.pow(Math.max(0, Math.min(1, v)), 1.15) * 84);
   return `color-mix(in srgb, var(--accent) ${pctMix}%, var(--panel))`;
@@ -28,7 +27,6 @@ export function AgentName({ k, meta }: { k: string; meta: Record<string, AgentMe
   );
 }
 
-/** Mean with a 95% CI whisker on a fixed 0..1 scale. */
 export function CIBar({ mean, ci, color }: { mean: number; ci: [number, number]; color: string }) {
   const W = 120, H = 16, x = (v: number) => 2 + v * (W - 4);
   return (
@@ -82,11 +80,11 @@ export function TierChart({ rows, challenger, meta, tiers }: {
     <>
       <Legend keys={MAIN} meta={meta} />
       <ResponsiveContainer width="100%" height={260}>
-        <LineChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: -12 }}>
+        <LineChart data={data} margin={{ top: 8, right: 16, bottom: 18, left: -12 }}>
           <CartesianGrid stroke="var(--grid)" vertical={false} />
           <XAxis dataKey="tier" tick={tick} axisLine={axisLine} tickLine={false} />
           <YAxis domain={[0.3, 1]} tick={tick} axisLine={false} tickLine={false} />
-          <Tooltip content={<TT names={names} title={(l: string) => `Tier ${l} · warden scalar`} />}
+          <Tooltip content={<TT names={names} title={(l: string) => `Tier ${l}: warden scalar`} />}
                    cursor={{ stroke: "var(--axis)" }} />
           {MAIN.map((k) => (
             <Line key={k} dataKey={k} name={names[k]} stroke={AGENT_COLOR[k]} strokeWidth={2}
@@ -175,12 +173,12 @@ export function EloChart({ league, meta }: { league: Results["league"]; meta: Re
         <span><span className="swatch" style={{ background: "var(--muted-series)" }} />Degenerate baselines</span>
       </div>
       <ResponsiveContainer width="100%" height={280}>
-        <LineChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: -6 }}>
+        <LineChart data={data} margin={{ top: 8, right: 16, bottom: 18, left: -6 }}>
           <CartesianGrid stroke="var(--grid)" vertical={false} />
           <XAxis dataKey="round" tick={tick} axisLine={axisLine} tickLine={false}
-                 label={{ value: "round", position: "insideBottomRight", offset: -2, fill: "var(--faint)", fontSize: 11 }} />
+                 label={{ value: "round", position: "insideBottomRight", offset: -2, fill: "var(--muted)", fontSize: 12 }} />
           <YAxis tick={tick} axisLine={false} tickLine={false} domain={["auto", "auto"]} />
-          <Tooltip content={<TT names={names} digits={0} title={(l: number) => `After round ${l} · Elo`} />}
+          <Tooltip content={<TT names={names} digits={0} title={(l: number) => `After round ${l}: Elo`} />}
                    cursor={{ stroke: "var(--axis)" }} itemSorter={(p: any) => -p.value} />
           {keys.map((k) => (
             <Line key={k} dataKey={k} name={names[k]} stroke={AGENT_COLOR[k]}
@@ -189,7 +187,7 @@ export function EloChart({ league, meta }: { league: Results["league"]; meta: Re
           ))}
         </LineChart>
       </ResponsiveContainer>
-      <p className="note">Final: {keys.slice().sort((a, b) => last[b] - last[a]).map((k) => `${names[k]} ${Math.round(last[k])}`).join(" · ")}</p>
+      <p className="note">Final: {keys.slice().sort((a, b) => last[b] - last[a]).map((k) => `${names[k]} ${Math.round(last[k])}`).join(", ")}</p>
     </>
   );
 }
@@ -204,12 +202,12 @@ export function RLCurve({ rl, meta }: { rl: Results["rl"]; meta: Record<string, 
     <>
       <Legend keys={["q_v1", "q_v2"]} meta={meta} />
       <ResponsiveContainer width="100%" height={250}>
-        <LineChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: -12 }}>
+        <LineChart data={data} margin={{ top: 8, right: 16, bottom: 18, left: -12 }}>
           <CartesianGrid stroke="var(--grid)" vertical={false} />
           <XAxis dataKey="ep" tick={tick} axisLine={axisLine} tickLine={false} type="number" domain={[0, "dataMax"]}
-                 label={{ value: "training episode", position: "insideBottomRight", offset: -2, fill: "var(--faint)", fontSize: 11 }} />
+                 label={{ value: "training episode", position: "insideBottomRight", offset: -2, fill: "var(--muted)", fontSize: 12 }} />
           <YAxis domain={[0, 1]} tick={tick} axisLine={false} tickLine={false} tickFormatter={(v) => pct(v)} />
-          <Tooltip content={<TT names={names} digits={2} title={(l: number) => `Episode ${l} · rolling win rate (40 ep)`} />}
+          <Tooltip content={<TT names={names} digits={2} title={(l: number) => `Episode ${l}: rolling win rate (40 ep)`} />}
                    cursor={{ stroke: "var(--axis)" }} />
           {(["q_v1", "q_v2"] as const).map((k) => (
             <Line key={k} dataKey={k} name={names[k]} stroke={AGENT_COLOR[k]} strokeWidth={2} dot={false}
@@ -224,7 +222,7 @@ export function RLCurve({ rl, meta }: { rl: Results["rl"]; meta: Record<string, 
 export function AblationChart({ rl, meta }: { rl: Results["rl"]; meta: Record<string, AgentMeta> }) {
   const groups: Record<string, any> = {};
   rl.ablation.forEach((a) => {
-    const g = (groups[`${a.tier} · ${a.episodes} ep`] ??= { g: `${a.tier} · ${a.episodes} ep` });
+    const g = (groups[`${a.tier}, ${a.episodes} ep`] ??= { g: `${a.tier}, ${a.episodes} ep` });
     g[a.version === "v1" ? "q_v1" : "q_v2"] = a.scalar;
   });
   const data = Object.values(groups);
@@ -236,12 +234,12 @@ export function AblationChart({ rl, meta }: { rl: Results["rl"]; meta: Record<st
       <ResponsiveContainer width="100%" height={250}>
         <BarChart data={data} margin={{ top: 18, right: 8, bottom: 0, left: -12 }} barGap={2} barCategoryGap="28%">
           <CartesianGrid stroke="var(--grid)" vertical={false} />
-          <XAxis dataKey="g" tick={{ ...tick, fontSize: 11 }} axisLine={axisLine} tickLine={false} interval={0} />
-          <YAxis domain={[0, 1]} tick={tick} axisLine={false} tickLine={false} />
-          <Tooltip content={<TT names={names} title={(l: string) => `${l} · warden scalar`} />} cursor={{ fill: "var(--accent-dim)" }} />
+          <XAxis dataKey="g" tick={tick} axisLine={axisLine} tickLine={false} interval={0} />
+          <YAxis domain={[0, 1]} tick={tick} axisLine={false} tickLine={false} tickFormatter={(v: number) => v.toFixed(2)} />
+          <Tooltip content={<TT names={names} title={(l: string) => `${l}: warden scalar`} />} cursor={{ fill: "var(--accent-dim)" }} />
           {(["q_v1", "q_v2"] as const).map((k) => (
             <Bar key={k} dataKey={k} name={names[k]} fill={AGENT_COLOR[k]} radius={[4, 4, 0, 0]} isAnimationActive={false}>
-              <LabelList dataKey={k} position="top" fontSize={10} fill="var(--muted)" formatter={(v: number) => v.toFixed(2)} />
+              <LabelList dataKey={k} position="top" fontSize={12} fill="var(--muted)" formatter={(v: number) => v.toFixed(2)} />
             </Bar>
           ))}
         </BarChart>

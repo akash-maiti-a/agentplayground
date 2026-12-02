@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
+import SceneMount from "./kit/SceneMount";
+import { Loader, Nav, Overlays, useSiteMotion } from "./kit/Shell";
+import { heroStore, statesAt, type ReplayState } from "./three/store";
 import {
   AblationChart, ActionMix, AgentName, AxisHeatmap, CIBar, EloChart, RLCurve, TierChart, WinMatrix,
 } from "./charts";
 import Replay from "./Replay";
 import { AGENT_COLOR, AgentMeta, Results, Row, fmt, pct } from "./types";
+
+const loadArena = () => import("./three/ArenaScene");
+const BASE = import.meta.env.BASE_URL;
 
 /** Measured on the pre-fix commit (c208e34) — these runs cannot be regenerated
  *  from the fixed code, so they are recorded here with their provenance. */
@@ -21,25 +27,12 @@ const PRE_FIX = {
 
 const ORDER = ["q_v2", "adaptive", "q_v1", "rule", "declare_all", "passive", "isolate_all"];
 
-function useTheme() {
-  const [theme, setTheme] = useState<string | null>(() => {
-    try { return localStorage.getItem("arena-theme"); } catch { return null; }
-  });
-  useEffect(() => {
-    const el = document.documentElement;
-    if (theme) el.setAttribute("data-theme", theme); else el.removeAttribute("data-theme");
-    try { theme ? localStorage.setItem("arena-theme", theme) : localStorage.removeItem("arena-theme"); } catch { /* ignore */ }
-  }, [theme]);
-  const isLight = theme ? theme === "light" : window.matchMedia?.("(prefers-color-scheme: light)").matches;
-  return { isLight, toggle: () => setTheme(isLight ? "dark" : "light") };
-}
-
 function Tile({ label, from, to, fmtv = (v: number) => fmt(v), note }: {
   label: string; from: number; to: number; fmtv?: (v: number) => string; note?: string;
 }) {
   const d = to - from;
   return (
-    <div className="tile">
+    <div className="tile panel">
       <div className="lbl">{label}</div>
       <div className="val">{fmtv(to)} <span className="from">from {fmtv(from)}</span></div>
       <div className={`delta ${Math.abs(d) < 0.005 ? "flat" : ""}`}>{d >= 0 ? "▲" : "▼"} {fmtv(Math.abs(d))} {note ?? "vs v1"}</div>
@@ -47,11 +40,56 @@ function Tile({ label, from, to, fmtv = (v: number) => fmt(v), note }: {
   );
 }
 
+function HeroHud({ replay }: { replay: Results["replay"] }) {
+  const [s, setS] = useState<ReplayState>(heroStore.get());
+  useEffect(() => { const off = heroStore.sub(setS); return () => { off(); }; }, []);
+  const run = replay.runs[s.run];
+  const row = run.timeline.find((r) => r.t === s.t);
+  const states = statesAt(replay, s);
+  const avail = [...run.timeline].reverse().find((r) => r.t <= s.t && r.avail !== undefined)?.avail ?? 1;
+  const maxT = run.timeline[run.timeline.length - 1]?.t ?? 0;
+  const compromised = Object.values(states).filter((v) => v.startsWith("foothold")).length;
+  const isolated = Object.values(states).filter((v) => v === "isolated").length;
+  const line = (who: "c" | "w") => {
+    const st = row?.[who];
+    if (!st || st.verb === "DWELL" || st.verb === "HOLD") return <span className="idle">{s.t === 0 ? "waiting" : "idle"}</span>;
+    return <><b>{st.verb}</b> {st.target ?? ""} <span className={st.ok ? "ok" : "bad"}>{st.ok ? "✓" : "✗ failed"}</span></>;
+  };
+  return (
+    <aside className="hud panel" aria-label="Replay readout">
+      <div className="hud-top label"><span>Replay {replay.tier}, seed {replay.seed}</span><span>tick {String(s.t).padStart(2, "0")}/{maxT}</span></div>
+      <div className="hud-row"><span className="who c" title="Challenger">C</span><span>{line("c")}</span></div>
+      <div className="hud-row"><span className="who w" title="Warden">W</span><span>{line("w")}</span></div>
+      <div className="hud-meter label"><span>Availability</span><span className="bar"><i style={{ width: `${avail * 100}%` }} /></span><span>{Math.round(avail * 100)}%</span></div>
+      <div className="hud-foot label"><span>Footholds <b>{compromised}</b></span><span>Isolated <b>{isolated}</b></span><span>{run.winner === "warden" ? "Adaptive Warden wins" : "Challenger wins"}</span></div>
+    </aside>
+  );
+}
+
+function useHeroClock(replay: Results["replay"] | undefined) {
+  useEffect(() => {
+    if (!replay) return;
+    const run = replay.runs[heroStore.get().run];
+    const maxT = run.timeline[run.timeline.length - 1]?.t ?? 0;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { heroStore.set({ t: maxT }); return; }
+    let t = 0, hold = 0;
+    heroStore.set({ t: 0 });
+    const id = setInterval(() => {
+      if (document.hidden) return;
+      if (t >= maxT) { if (++hold > 3) { t = 0; hold = 0; heroStore.set({ t }); } return; }
+      t += 1;
+      heroStore.set({ t });
+    }, 1150);
+    return () => clearInterval(id);
+  }, [replay]);
+}
+
 export default function App() {
   const [data, setData] = useState<Results | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [chal, setChal] = useState("rule");
-  const { isLight, toggle } = useTheme();
+  useSiteMotion(!!data);
+  useHeroClock(data?.replay);
 
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}data/results.json`)
@@ -65,19 +103,16 @@ export default function App() {
       .map((m) => [m.key, m])), [data]);
 
   const nav = (
-    <div className="topbar">
-      <nav className="wrap">
-        <a className="brand" href="#top" style={{ textDecoration: "none" }}><span className="dot" />ARENA results</a>
-        <div className="navlinks">
-          <a href="#findings">Findings</a>
-          <a href="#leaderboard" className="hide-sm">Leaderboard</a>
-          <a href="#rl" className="hide-sm">RL</a>
-          <a href="#replay" className="hide-sm">Replay</a>
-          <a href="#method" className="hide-sm">Method</a>
-          <button className="theme-btn" onClick={toggle} aria-label="Toggle color theme">{isLight ? "◐ Dark" : "◑ Light"}</button>
-        </div>
-      </nav>
-    </div>
+    <>
+      <a className="skip-link" href="#findings">Skip to content</a>
+      <Loader storageKey="arena-booted" heroLabel="replay topology rendered" />
+      <Overlays />
+      <Nav
+        brand={<><span className="dot" aria-hidden="true" />ARENA</>}
+        links={[["#findings", "Findings"], ["#leaderboard", "Leaderboard"], ["#behaviour", "Behaviour & league"], ["#rl", "Reinforcement learning"], ["#replay", "Replay"], ["#method", "Method & safety"]]}
+        cta={{ href: "https://github.com/akash-maiti-a/agentplayground", label: "Source", external: true }}
+      />
+    </>
   );
 
   if (err) return <>{nav}<div className="wrap loading">Could not load results.json ({err}).</div></>;
@@ -107,37 +142,49 @@ export default function App() {
   return (
     <>
       {nav}
-      <header className="hero" id="top">
-        <div className="wrap">
-          <span className="eyebrow">experiment · v1 baselines vs v2 agents · {nPerCell * data.wardens.length * data.challengers.length} scored matches</span>
-          <h1>What changed when we fixed the range,<br />and taught the defender to <span className="accent">look before it holds.</span></h1>
-          <p className="sub">
+      <header className="hero scene-section" id="top" data-section data-cursor="3d">
+        <div className="scene-bg">
+          <SceneMount name="hero" eager load={loadArena} sceneProps={{ data: data.replay, source: "hero" as const }} poster={`${BASE}posters/hero.webp`}
+            alt={`The replay network in 3D: ${data.replay.topology.nodes.length} hosts in ${data.replay.topology.zones.length} zones around the objective ${data.replay.topology.objective}. The Challenger (orange) and Warden (cyan) act on hosts tick by tick.`} />
+        </div>
+        <div className="hero-copy wrap">
+          <p className="label">Experiment write-up: v1 baselines against v2 agents, {(nPerCell * data.wardens.length * data.challengers.length).toLocaleString("en-US")} scored matches</p>
+          <h1 className="display hero-title">Arena</h1>
+          <p className="hero-tag">What changed when we fixed the range, and taught the defender to look before it <span className="accent">holds</span></p>
+          <p className="lede">
             ARENA pits a constrained <b>Challenger</b> against a detect-and-respond <b>Warden</b> inside a deterministic,
             schema-validated simulation with no real shells, sockets or CVEs. We found a hidden determinism bug,
             diagnosed why the defenders under-performed, shipped v2 agents, and re-ran every measurement on held-out seeds.
           </p>
-          <div className="tiles">
-            <Tile label="Adaptive Warden · classification F1" from={rule.axes.classification_f1} to={adaptive.axes.classification_f1} />
-            <Tile label="Adaptive Warden · scalar score" from={rule.scalar} to={adaptive.scalar} />
-            <Tile label="Q-Warden v2 · scalar score" from={q1.scalar} to={q2.scalar} />
-            <Tile label="Win rate vs Stealth Challenger" from={ruleS.winrate} to={adaptiveS.winrate} fmtv={pct} note="rule → adaptive" />
-          </div>
-          <div className="meta-line">
-            arena {m.arena_version} · tiers {m.tiers.join("/")} · held-out seeds {m.eval_seeds[0]}–{m.eval_seeds[1]} ({m.eval_seeds[2]} per tier) ·
-            generated {m.generated_at ?? "—"}
+          <div className="btn-row" style={{ marginTop: "1.6rem" }}>
+            <a className="pill pill-solid" href="#findings">Read the findings</a>
+            <a className="pill" href="#replay">Scrub the replay</a>
           </div>
         </div>
+        <HeroHud replay={data.replay} />
       </header>
 
-      <section id="findings">
-        <div className="wrap">
-          <div className="kicker">Findings</div>
-          <h2>Seven things the experiment showed.</h2>
+      <section className="section summary" aria-label="Headline numbers">
+        <div className="tiles">
+          <Tile label="Adaptive Warden, classification F1" from={rule.axes.classification_f1} to={adaptive.axes.classification_f1} />
+          <Tile label="Adaptive Warden, scalar score" from={rule.scalar} to={adaptive.scalar} />
+          <Tile label="Q-Warden v2, scalar score" from={q1.scalar} to={q2.scalar} />
+          <Tile label="Win rate vs Stealth Challenger" from={ruleS.winrate} to={adaptiveS.winrate} fmtv={pct} note="rule → adaptive" />
+        </div>
+        <div className="meta-line label">
+          arena {m.arena_version}, tiers {m.tiers.join("/")}, held-out seeds {m.eval_seeds[0]}–{m.eval_seeds[1]} ({m.eval_seeds[2]} per tier),
+          generated {m.generated_at ?? "—"}
+        </div>
+      </section>
+
+      <section id="findings" className="section" data-section>
+        <div>
+          <h2 className="h2" data-scramble>Seven findings, all <span className="accent">re-measured</span> on held-out seeds</h2>
           <p className="lead">Every number below is read from <code className="inline">results.json</code>, produced by one command. Bootstrap 95% intervals are on the leaderboard.</p>
           <div className="grid2">
             <div className="card finding">
               <span className="n">01</span>
-              <span className="tag bug">bug · fixed</span>
+              <span className="tag bug">bug fixed</span>
               <h3>“Deterministic” results changed between processes</h3>
               <p>
                 The match loop built the Challenger's observation by iterating a Python <code className="inline">set</code> of node ids, so tie-breaks
@@ -149,7 +196,7 @@ export default function App() {
             </div>
             <div className="card finding">
               <span className="n">02</span>
-              <span className="tag bug">bug · fixed</span>
+              <span className="tag bug">bug fixed</span>
               <h3>The scorer penalised defenders for containing first</h3>
               <p>
                 Both Wardens isolate a confirmed host <em>before</em> declaring it. The engine judged a declaration with “is the foothold active?”, so an
@@ -206,7 +253,7 @@ export default function App() {
             </div>
             <div className="card finding">
               <span className="n">07</span>
-              <span className="tag bug">guard holds · caveat</span>
+              <span className="tag bug">guard holds, with a caveat</span>
               <h3>The score resists gaming, but win-only Elo doesn't</h3>
               <p>
                 The best degenerate baseline ({meta[bestDegen.warden]?.label}, {fmt(bestDegen.scalar, 3)}) still scores below the weakest real Warden
@@ -218,10 +265,9 @@ export default function App() {
         </div>
       </section>
 
-      <section id="leaderboard">
-        <div className="wrap">
-          <div className="kicker">Leaderboard</div>
-          <h2>Every Warden against both Challengers.</h2>
+      <section id="leaderboard" className="section" data-section>
+        <div>
+          <h2 className="h2" data-scramble>Every Warden against both <span className="accent">Challengers</span></h2>
           <p className="lead">
             Mean warden scalar across tiers T0–T3, {nPerCell} matches per row, with a deterministic bootstrap 95% interval. The scalar is a transparent
             weighting of the axes in the next table; it is computed post-hoc and never shown to agents.
@@ -275,10 +321,9 @@ export default function App() {
         </div>
       </section>
 
-      <section id="behaviour">
-        <div className="wrap">
-          <div className="kicker">Behaviour &amp; league</div>
-          <h2>How the Wardens spend their turns, and who out-rates whom.</h2>
+      <section id="behaviour" className="section" data-section>
+        <div>
+          <h2 className="h2" data-scramble>How the Wardens spend their turns, and who <span className="accent">out-rates</span> whom</h2>
           <div className="grid2">
             <div className="card">
               <p className="chart-title">Intent mix, T2 (share of Warden turns)</p>
@@ -297,10 +342,9 @@ export default function App() {
         </div>
       </section>
 
-      <section id="rl">
-        <div className="wrap">
-          <div className="kicker">Reinforcement learning</div>
-          <h2>Same budget, different decoder.</h2>
+      <section id="rl" className="section" data-section>
+        <div>
+          <h2 className="h2" data-scramble>Same budget, different <span className="accent">decoder</span></h2>
           <p className="lead">
             Both tabular-Q Wardens train for {m.rl_episodes} episodes on a mixed T0–T3 curriculum (training seeds {m.train_seeds[0]}–{m.train_seeds[1]})
             and are evaluated only on held-out seeds. v1 learned {data.rl.curves.v1.states} states, v2 learned {data.rl.curves.v2.states}.
@@ -320,22 +364,27 @@ export default function App() {
         </div>
       </section>
 
-      <section id="replay">
-        <div className="wrap">
-          <div className="kicker">Replay</div>
-          <h2>One match, two defenders.</h2>
+      <section id="replay" className="section" data-section>
+        <div>
+          <h2 className="h2" data-scramble>One match, two <span className="accent">defenders</span></h2>
           <p className="lead">
             Tier {data.replay.tier}, seed {data.replay.seed}: the first held-out seed where the rule Warden loses and the Adaptive Warden wins, against
             the identical Challenger. Scrub the ticks, or click an event.
           </p>
+          <div className="replay-stage panel" data-cursor="3d">
+            <SceneMount name="replay" load={loadArena} sceneProps={{ data: data.replay, source: "replay" as const }} poster={`${BASE}posters/replay.webp`}
+              sectionSelector=".replay-stage" alt="3D view of the replay below; it follows the Warden toggle and the tick scrubber." />
+            <div className="stage-legend label" aria-hidden="true">
+              <span><i className="sw c" />Challenger</span><span><i className="sw w" />Warden</span><span><i className="sw f" />Foothold</span><span><i className="sw iso" />Isolated (glass)</span><span><i className="sw o" />Objective (chrome)</span>
+            </div>
+          </div>
           <Replay replay={data.replay} />
         </div>
       </section>
 
-      <section id="method">
-        <div className="wrap">
-          <div className="kicker">Method &amp; safety</div>
-          <h2>How to trust (and reproduce) these numbers.</h2>
+      <section id="method" className="section" data-section>
+        <div>
+          <h2 className="h2" data-scramble>How to trust and <span className="accent">reproduce</span> these numbers</h2>
           <div className="grid2">
             <div className="card">
               <h3>Reproduce</h3>
@@ -369,10 +418,19 @@ ${m.command} \\
         </div>
       </section>
 
-      <footer>
-        <div className="wrap">
-          ARENA is a research/education abstraction. Nothing here maps to a real-world exploit. Pre-fix numbers are historical: finding 01 was measured on commit {PRE_FIX.commit}, finding 02 on the first v0.2 export before the engine/scorer fix.
+      <footer className="site-footer">
+        <div className="footer-cta wrap">
+          <h2 className="h2">Run the range yourself</h2>
+          <div className="btn-row" style={{ justifyContent: "center", marginTop: "1.6rem" }}>
+            <a className="pill pill-solid" href="https://github.com/akash-maiti-a/agentplayground" target="_blank" rel="noopener noreferrer">GitHub repo <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span></a>
+            <a className="pill" href="#method">How to reproduce</a>
+            <a className="pill" href="https://github.com/akash-maiti-a" target="_blank" rel="noopener noreferrer">Author <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span></a>
+          </div>
+          <p className="fine">
+            ARENA is a research/education abstraction. Nothing here maps to a real-world exploit. Pre-fix numbers are historical: finding 01 was measured on commit {PRE_FIX.commit}, finding 02 on the first v0.2 export before the engine/scorer fix.
+          </p>
         </div>
+        <div className="footer-bar label"><span>ARENA {m.arena_version}</span><span>Akash Maiti — research project</span><span>©2026</span></div>
       </footer>
     </>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Results, Tick } from "./types";
+import { replayStore } from "./three/store";
 
 const STATE_STYLE: Record<string, { fill: string; label: string; icon: string }> = {
   healthy: { fill: "var(--panel-2)", label: "Healthy", icon: "" },
@@ -28,6 +29,7 @@ export default function Replay({ replay }: { replay: Results["replay"] }) {
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { setT(maxT); setPlaying(false); }, [which, maxT]);
+  useEffect(() => { replayStore.set({ run: which, t }); }, [which, t]);
   useEffect(() => {
     if (!playing) return;
     const id = setInterval(() => setT((x) => (x >= maxT ? (setPlaying(false), x) : x + 1)), 280);
@@ -68,10 +70,10 @@ export default function Replay({ replay }: { replay: Results["replay"] }) {
           ))}
         </div>
         <span className={`result-pill ${won ? "win" : "loss"}`}>
-          {won ? "Warden wins" : "Challenger wins"} · {run.reason.replace("_", " ")} · tick {run.ticks}
+          {won ? "Warden wins" : "Challenger wins"}, {run.reason.replace("_", " ")}, tick {run.ticks}
         </span>
         <span className="note" style={{ margin: 0 }}>
-          scalar {run.scalar.toFixed(3)} · F1 {run.f1.toFixed(2)} · compromised {run.ever_compromised.length} · declared {run.declared.length}
+          scalar {run.scalar.toFixed(3)}, F1 {run.f1.toFixed(2)}, compromised {run.ever_compromised.length}, declared {run.declared.length}
         </span>
       </div>
 
@@ -80,7 +82,7 @@ export default function Replay({ replay }: { replay: Results["replay"] }) {
                 aria-label={playing ? "Pause" : "Play"}>{playing ? "❚❚ Pause" : "▶ Play"}</button>
         <input type="range" min={0} max={maxT} value={t} onChange={(e) => { setPlaying(false); setT(+e.target.value); }}
                aria-label="Tick" />
-        <span className="mono" style={{ fontSize: "0.8rem", whiteSpace: "nowrap" }}>tick {t}/{maxT}</span>
+        <span className="mono" style={{ fontSize: "13px", whiteSpace: "nowrap" }}>tick {t}/{maxT}</span>
       </div>
 
       <div className="replay-grid">
@@ -111,7 +113,7 @@ export default function Replay({ replay }: { replay: Results["replay"] }) {
                     <rect x={p.x} y={p.y} width={p.w} height={22} rx={5} fill={st.fill}
                           stroke={hot ? "var(--text)" : n.id === topo.objective ? "var(--accent)" : "var(--border)"}
                           strokeWidth={hot || n.id === topo.objective ? 2 : 1} />
-                    <text x={p.x + 8} y={p.y + 15} fontSize={10.5} fontFamily="var(--mono)"
+                    <text x={p.x + 8} y={p.y + 15} fontSize={11} fontFamily="var(--mono)"
                           fill={dark && s !== "restoring" ? "#ffffff" : s === "restoring" ? "#0b0b0b" : "var(--text)"}>
                       {n.id === topo.objective ? "★ " : ""}{n.id}{st.icon ? ` ${st.icon}` : ""}
                     </text>
@@ -127,7 +129,7 @@ export default function Replay({ replay }: { replay: Results["replay"] }) {
             ))}
             <span><b>★</b> objective ({topo.objective})</span>
           </div>
-          <div className="note">Availability at tick {t}: <b>{Math.round(avail * 100)}%</b> · alerts this tick: {cur?.alerts ?? 0} · benign noise events: {cur?.greens ?? 0}</div>
+          <div className="note">Availability at tick {t}: <b>{Math.round(avail * 100)}%</b>, alerts this tick: {cur?.alerts ?? 0}, benign noise events: {cur?.greens ?? 0}</div>
         </div>
         <div className="events" ref={listRef} aria-label="Event log">
           {run.timeline.filter((r) => r.c || r.w).map((r) => (
@@ -141,7 +143,7 @@ export default function Replay({ replay }: { replay: Results["replay"] }) {
                 {r.w && r.w.verb !== "HOLD" && (
                   <div className={r.w.ok ? "" : "fail"}><span className="w">W</span> {r.w.verb} {r.w.target ?? ""}</div>
                 )}
-                {(!r.c || r.c.verb === "DWELL") && (!r.w || r.w.verb === "HOLD") && <div>· both idle</div>}
+                {(!r.c || r.c.verb === "DWELL") && (!r.w || r.w.verb === "HOLD") && <div>both idle</div>}
               </span>
             </div>
           ))}
